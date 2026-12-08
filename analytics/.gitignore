@@ -1,0 +1,18 @@
+# Raw, processed, and sampled analytics data
+data/raw/*
+!data/raw/.gitkeep
+!data/raw/README.md
+data/processed/*
+!data/processed/.gitkeep
+data/samples/*
+!data/samples/.gitkeep
+
+# Generated reports / figures if heavy (keep markdown reports tracked if desired)
+reports/*.png
+reports/*.html
+
+# Python & Jupyter
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ipynb_checkpoints/

@@ -1,0 +1,21 @@
+# Dépendances Python dédiées au module Analytics (Sprint 1)
+# Complète le fichier racine requirements.txt sans le modifier.
+# Installation depuis la racine du projet dans .venv :
+#   .\.venv\Scripts\python.exe -m pip install -r analytics/requirements.txt
+
+# Base déjà installée et vérifiée dans .venv :
+pandas==2.2.3
+numpy==2.5.5
+python-dotenv==1.0.1
+
+# Visualisation exploratoire (EDA) :
+matplotlib>=3.9,<3.11
+seaborn>=0.13,<0.14
+
+# Stockage colonnaire efficace pour échantillons / données transformées :
+pyarrow>=18.0,<20.0
+
+# Notebooks et tests :
+ipykernel>=6.29,<7.0
+jupyterlab>=4.0,<5.0
+pytest>=8.0,<9.0
