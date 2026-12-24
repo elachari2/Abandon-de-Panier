@@ -19,16 +19,29 @@ L'unité de prédiction retenue est **une session utilisateur (`user_session`) �
 
 ---
 
-## 2. Définition des deux classes envisagées
+## 2. Définition des deux classes envisagées (avec $H = 2\text{ heures}$)
 
-La tâche est formulée comme une **classification binaire supervisée** évaluée sur chaque session contenant au moins un événement `cart` :
+La tâche est formulée comme une **classification binaire supervisée** évaluée sur chaque session contenant au moins un événement `cart`, avec le moment de prédiction $t_0 = t_{\text{first\_cart}}$ et une **fenêtre d'observation validée $H = 2\text{ heures} = 7\,200\text{ secondes}$** (voir [`cart_purchase_delay_analysis.md`](../docs/cart_purchase_delay_analysis.md)) :
 
-- **Classe `1` (Conversion / Session avec achat) :**  
-  Session ayant au moins un événement `cart` **et** au moins un événement `purchase` observé **après le moment de prédiction** dans la fenêtre d'observation définie.
-- **Classe `0` (Abandon observé / Session avec panier et sans achat observé) :**  
-  Session ayant au moins un événement `cart` **et aucun** événement `purchase` observé dans la fenêtre d'observation définie.
+- **Classe `1` (`target_purchased = 1` — Conversion / Session avec achat dans $H$) :**  
+  Session ayant au moins un événement `cart` **et** au moins un événement `purchase` strictement postérieur à $t_0$ et inclus dans la fenêtre $H$ :
+  $$t_0 < t_{\text{purchase}} \le t_0 + 7\,200\text{ secondes}$$
+  *(En cas d'achats multiples, seul le premier `purchase` postérieur à $t_0$ est retenu. Les sessions dont l'achat dans $H$ est déjà observé sont conservées même si $T_{\max} - t_0 < 7\,200\text{ s}$.)*
+- **Classe `0` (`target_purchased = 0` — Abandon observé dans $H$) :**  
+  Session ayant au moins un événement `cart`, **aucun** événement `purchase` dans $(t_0, t_0 + 7\,200\text{ s}]$, **et** disposant d'une fenêtre d'observation complète dans le dataset ($T_{\max} - t_0 \ge 7\,200\text{ s}$).
+- **Sessions censurées à droite (exclues de l'étiquetage) :**  
+  Toute session sans achat observé dans $(t_0, T_{\max}]$ dont la durée d'observation disponible est strictement inférieure à $H$ ($T_{\max} - t_0 < 7\,200\text{ s}$) est **censurée à droite** et **exclue** du dataset d'entraînement/évaluation afin d'éviter de faux négatifs.
+- **Gestion des achats tardifs ($t_{\text{purchase}} > t_0 + 7\,200\text{ s}$) :**  
+  Un achat survenant après la fenêtre de `2 heures` (`118` sessions sur `2019-Oct.csv`, soit `0,04 %` des conversions post-panier) n'est **pas** comptabilisé comme une conversion positive : la session est étiquetée `0` (abandon dans l'horizon opérationnel de `2h`) si la fenêtre complète est observable.
 
-> **Convention métier :** Même si le label `1` code la présence d'achat et `0` le panier sans achat observé, la probabilité d'abandon de panier exploitée par les équipes métier et les tableaux de bord (Superset/Grafana) correspond directement à $P(\text{abandon}) = 1 - P(Y = 1 \mid X)$. Les métriques par classe devront donc être reportées explicitement pour `0` (abandon) et `1` (achat).
+### Justification statistique de $H = 2\text{ heures}$ (`7 200 s`)
+L'analyse empirique des `42 448 764` événements d'octobre 2019 (`573 097` sessions `cart`, `290 229` achats post-$t_0$) montre :
+- **Délais très concentrés** : médiane `P50 = 92 s` (`1,53 min`), `P90 = 335 s` (`5,58 min`), `P95 = 517 s` (`8,62 min`), `P99 = 1 458 s` (`24,30 min`).
+- **Couverture quasi-totale** : $H = 2\text{h}$ capture **`290 111` achats sur `290 229` (`99,96 %`)**, ne manquant que `118` achats tardifs (`0,04 %`).
+- **Censure à droite minimale** : sur `573 097` sessions, seules `111` se situent à moins de `2h` de $T_{\max}$ (`2019-10-31 22:00–23:59 UTC`), dont `60` ont déjà converti (conservées) et seulement **`51` sessions négatives censurées (`0,0089 %`)** sont exclues.
+- **Compromis métier/streaming** : permet de clôturer la fenêtre de décision 12× plus vite qu'un horizon de `24h` (qui sacrifierait `10 726` sessions pour `+110` achats) et de déclencher des relances marketing le jour même.
+
+> **Convention métier :** Même si le label `1` code la présence d'achat dans $H$ et `0` l'abandon dans $H$, la probabilité d'abandon de panier exploitée par les équipes métier et les tableaux de bord (Superset/Grafana) correspond directement à $P(\text{abandon}) = 1 - P(Y = 1 \mid X)$. Les métriques par classe devront donc être reportées explicitement pour `0` (abandon) et `1` (achat).
 
 ---
 
@@ -128,8 +141,8 @@ Une session sans `purchase` observé dans la fenêtre $(t_0, t_0 + H]$ est étiq
    Si $t_0$ survient à `23:45` et que la fenêtre s'arrête à minuit (ou à la fin du fichier `2019-10-31 23:59:59 UTC`), un achat réalisé `30` minutes plus tard n'est pas capté et génère une fausse classe `0`.
 2. **Temps de réflexion utilisateur (intra-session ou multi-sessions) :**  
    Un acheteur peut comparer des produits ou attendre une validation bancaire pendant plus d'une heure. Une fenêtre d'observation de `15` ou `30` minutes après le `cart` convertirait artificiellement des acheteurs lents en abandons (`0`), introduisant un **bruit d'étiquetage asymétrique** (des `1` déguisés en `0`, jamais l'inverse) qui dégrade la calibration des probabilités et fausse l'importance des variables temporelles.
-3. **Contre-mesure :**  
-   Choisir une fenêtre d'observation $H$ adaptée à la distribution empirique réelle des délais `cart -> purchase` (à mesurer lors du ticket de sessionnalisation) **et** tronquer la date maximale de $t_0$ à `T_max - H` (d'où la mise en réserve du `2019-10-31`).
+3. **Contre-mesure appliquée (Ticket A2) :**  
+   La fenêtre d'observation est définitivement fixée à **$H = 2\text{ heures} = 7\,200\text{ secondes}$** d'après la distribution empirique réelle (`99,96 %` des achats capturés). Toute session sans achat observé dont $T_{\max} - t_0 < 7\,200\text{ s}$ (`51` sessions en fin du `2019-10-31`) est **exclue pour censure à droite**, tandis que les sessions ayant déjà converti dans $H$ (`60` sessions) sont conservées. Les splits temporels (`train` Oct 1–20, `validation` Oct 21–25, `test` Oct 26–30) restent inchangés et sont entièrement à l'abri de la censure de fin de fichier.
 
 ---
 

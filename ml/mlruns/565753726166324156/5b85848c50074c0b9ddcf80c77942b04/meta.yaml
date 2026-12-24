@@ -1,0 +1,14 @@
+artifact_uri: file:C:/ABONDON PANIER PRJ/ml/mlruns/565753726166324156/5b85848c50074c0b9ddcf80c77942b04/artifacts
+end_time: 1797951160336
+entry_point_name: ''
+experiment_id: '565753726166324156'
+lifecycle_stage: active
+run_id: 5b85848c50074c0b9ddcf80c77942b04
+run_name: hist_gradient_boosting_lr008
+source_name: ''
+source_type: 4
+source_version: ''
+start_time: 1797951140138
+status: 3
+tags: []
+user_id: zouba

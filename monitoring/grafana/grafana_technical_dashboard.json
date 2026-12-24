@@ -1,0 +1,47 @@
+{
+  "title": "Panier Abandon - Technical Observability (Kafka, Spark, Postgres, System)",
+  "uid": "panier-abandon-tech-b8",
+  "tags": ["kafka", "spark", "postgres", "infrastructure"],
+  "panels": [
+    {
+      "id": 1,
+      "title": "Services Health (Kafka, Connect, PostgreSQL)",
+      "type": "stat",
+      "targets": [{"expr": "up{job=~'kafka|connect|postgres'}"}]
+    },
+    {
+      "id": 2,
+      "title": "Kafka Messages In / Sec (ecommerce.raw.events & cdc.public.products)",
+      "type": "timeseries",
+      "targets": [{"expr": "rate(kafka_server_brokertopicmetrics_messagesin_total[1m])"}]
+    },
+    {
+      "id": 3,
+      "title": "Kafka Consumer Lag & DLQ Rate",
+      "type": "timeseries",
+      "targets": [
+        {"expr": "kafka_consumergroup_lag"},
+        {"expr": "rate(kafka_server_brokertopicmetrics_messagesin_total{topic='ecommerce.dlq.events'}[5m])"}
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Spark Structured Streaming Batch Latency & Input Rows/s",
+      "type": "timeseries",
+      "targets": [
+        {"expr": "spark_streaming_batch_duration_ms"},
+        {"expr": "spark_streaming_input_rows_per_sec"}
+      ]
+    },
+    {
+      "id": 5,
+      "title": "System CPU, Memory & Disk Usage",
+      "type": "gauge",
+      "targets": [
+        {"expr": "100 - (avg(rate(node_cpu_seconds_total{mode='idle'}[5m])) * 100)"},
+        {"expr": "(1 - (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)) * 100"},
+        {"expr": "(1 - (node_filesystem_avail_bytes / node_filesystem_size_bytes)) * 100"}
+      ]
+    }
+  ]
+}

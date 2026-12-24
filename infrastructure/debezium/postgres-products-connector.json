@@ -1,0 +1,22 @@
+{
+  "name": "postgres-products-cdc",
+  "config": {
+    "connector.class": "io.debezium.connector.postgresql.PostgresConnector",
+    "tasks.max": "1",
+    "database.hostname": "postgres",
+    "database.port": "5432",
+    "database.user": "${POSTGRES_USER}",
+    "database.password": "${POSTGRES_PASSWORD}",
+    "database.dbname": "${POSTGRES_DB}",
+    "topic.prefix": "cdc",
+    "schema.include.list": "public",
+    "table.include.list": "public.products",
+    "plugin.name": "pgoutput",
+    "slot.name": "debezium_products_slot",
+    "publication.name": "debezium_products_pub",
+    "publication.autocreate.mode": "filtered",
+    "tombstones.on.delete": "true",
+    "decimal.handling.mode": "double",
+    "snapshot.mode": "initial"
+  }
+}

@@ -1,0 +1,30 @@
+{
+  "validated_at_utc": "2026-12-22T14:53:40.741285+00:00",
+  "dataset_path": "analytics\\data\\processed\\session_features_oct2019.parquet",
+  "total_rows": 573046,
+  "success": true,
+  "expectations": [
+    {
+      "expectation": "expect_zero_missing_values",
+      "success": true,
+      "unexpected_count": 0
+    },
+    {
+      "expectation": "expect_unique_user_session",
+      "success": true,
+      "unexpected_count": 0
+    },
+    {
+      "expectation": "expect_binary_target_purchased",
+      "success": true
+    },
+    {
+      "expectation": "expect_non_negative_session_duration",
+      "success": true
+    },
+    {
+      "expectation": "expect_non_negative_view_count",
+      "success": true
+    }
+  ]
+}

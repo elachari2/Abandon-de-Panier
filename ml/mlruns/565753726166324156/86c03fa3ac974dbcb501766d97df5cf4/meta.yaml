@@ -1,0 +1,14 @@
+artifact_uri: file:C:/ABONDON PANIER PRJ/ml/mlruns/565753726166324156/86c03fa3ac974dbcb501766d97df5cf4/artifacts
+end_time: 1797951140034
+entry_point_name: ''
+experiment_id: '565753726166324156'
+lifecycle_stage: active
+run_id: 86c03fa3ac974dbcb501766d97df5cf4
+run_name: random_forest_d10
+source_name: ''
+source_type: 4
+source_version: ''
+start_time: 1797951121797
+status: 3
+tags: []
+user_id: zouba

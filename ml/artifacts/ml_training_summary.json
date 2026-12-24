@@ -1,0 +1,114 @@
+{
+  "backend": "scikit-learn",
+  "experiment_name": "panier-abandon-oct2019-h2h",
+  "tracking_uri": "file:./ml/mlruns",
+  "features": [
+    "view_count",
+    "unique_products_viewed",
+    "session_duration",
+    "average_view_price",
+    "total_cart_value",
+    "session_start_hour",
+    "session_day_of_week",
+    "has_pre_cart_view",
+    "has_zero_price_cart"
+  ],
+  "class_distribution": {
+    "train": {
+      "n": 372129,
+      "pos_rate": 0.5041370062532079
+    },
+    "validation": {
+      "n": 114219,
+      "pos_rate": 0.49355186089879965
+    },
+    "test": {
+      "n": 76018,
+      "pos_rate": 0.5277302744086927
+    }
+  },
+  "validation_comparison": [
+    {
+      "name": "logistic_regression_c1",
+      "run_id": "d78569ac21ea482a9fc5157bfce51969",
+      "params": {
+        "model_family": "LogisticRegression",
+        "C": 1.0,
+        "max_iter": 500
+      },
+      "val_metrics": {
+        "accuracy": 0.533282553690717,
+        "precision": 0.5219295107536883,
+        "recall": 0.6470118673833218,
+        "f1_score": 0.5777784818147256,
+        "roc_auc": 0.5464614063851707,
+        "confusion_matrix": {
+          "tn": 24437,
+          "fp": 33409,
+          "fn": 19899,
+          "tp": 36474
+        }
+      }
+    },
+    {
+      "name": "random_forest_d10",
+      "run_id": "86c03fa3ac974dbcb501766d97df5cf4",
+      "params": {
+        "model_family": "RandomForestClassifier",
+        "n_estimators": 80,
+        "max_depth": 10
+      },
+      "val_metrics": {
+        "accuracy": 0.5825037865854192,
+        "precision": 0.5839177727544969,
+        "recall": 0.5361254501268338,
+        "f1_score": 0.5590019605667147,
+        "roc_auc": 0.6090370683644886,
+        "confusion_matrix": {
+          "tn": 36310,
+          "fp": 21536,
+          "fn": 26150,
+          "tp": 30223
+        }
+      }
+    },
+    {
+      "name": "hist_gradient_boosting_lr008",
+      "run_id": "5b85848c50074c0b9ddcf80c77942b04",
+      "params": {
+        "model_family": "HistGradientBoostingClassifier",
+        "max_iter": 120,
+        "learning_rate": 0.08
+      },
+      "val_metrics": {
+        "accuracy": 0.5799648044546004,
+        "precision": 0.5809817725913782,
+        "recall": 0.5343160732975005,
+        "f1_score": 0.5566726422591436,
+        "roc_auc": 0.6076969243659877,
+        "confusion_matrix": {
+          "tn": 36122,
+          "fp": 21724,
+          "fn": 26252,
+          "tp": 30121
+        }
+      }
+    }
+  ],
+  "selected_model": "random_forest_d10",
+  "selected_run_id": "86c03fa3ac974dbcb501766d97df5cf4",
+  "test_metrics": {
+    "accuracy": 0.5780604593648873,
+    "precision": 0.627440415821501,
+    "recall": 0.4934815664182267,
+    "f1_score": 0.5524564316510625,
+    "roc_auc": 0.6147856122135198,
+    "confusion_matrix": {
+      "tn": 24146,
+      "fp": 11755,
+      "fn": 20320,
+      "tp": 19797
+    }
+  },
+  "model_artifact_path": "ml\\artifacts\\best_abandoned_cart_model.joblib"
+}

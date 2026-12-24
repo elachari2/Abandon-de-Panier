@@ -1,0 +1,14 @@
+artifact_uri: file:C:/ABONDON PANIER PRJ/ml/mlruns/565753726166324156/d78569ac21ea482a9fc5157bfce51969/artifacts
+end_time: 1797951121753
+entry_point_name: ''
+experiment_id: '565753726166324156'
+lifecycle_stage: active
+run_id: d78569ac21ea482a9fc5157bfce51969
+run_name: logistic_regression_c1
+source_name: ''
+source_type: 4
+source_version: ''
+start_time: 1797951120344
+status: 3
+tags: []
+user_id: zouba

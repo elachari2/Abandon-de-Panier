@@ -1,0 +1,9 @@
+artifact_location: file:C:/ABONDON PANIER PRJ/ml/mlruns/565753726166324156
+creation_time: 1797951116940
+effective_trace_archival_retention: null
+experiment_id: '565753726166324156'
+last_update_time: 1797951116940
+lifecycle_stage: active
+name: panier-abandon-oct2019-h2h
+trace_location: null
+workspace: default

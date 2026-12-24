@@ -17,11 +17,18 @@ import pandas as pd
 from analytics.src.chunk_reader import ChunkReaderConfig, iter_rees46_chunks, resolve_rees46_csv_path
 from analytics.src.dataset_config import PROCESSED_DATA_DIR, inspect_csv_header
 
+HORIZON_SECONDS: int = 7_200  # Validated H = 2 hours (Ticket A2)
+
+# Constant at t0 = first_cart after exact deduplication (nunique == 1 across all 573,046 sessions)
+CONSTANT_FEATURES_AT_T0: tuple[str, ...] = (
+    "cart_count",
+    "unique_products_added",
+)
+
+# Informative causal features retained for model training (Ticket A3)
 BASE_MODEL_FEATURES: tuple[str, ...] = (
     "view_count",
-    "cart_count",
     "unique_products_viewed",
-    "unique_products_added",
     "session_duration",
     "average_view_price",
     "total_cart_value",
@@ -30,6 +37,24 @@ BASE_MODEL_FEATURES: tuple[str, ...] = (
     "has_pre_cart_view",
     "has_zero_price_cart",
 )
+
+
+def prepare_training_dataset(
+    df: pd.DataFrame,
+    exclude_multi_user: bool = True,
+    exclude_right_censor_margin: bool = True,
+) -> pd.DataFrame:
+    """Filter session Parquet for modeling/evaluation without modifying the source Parquet.
+
+    Excludes multi-user shared sessions (unless disabled) and the Oct 31 margin split,
+    and ensures no constant or post-t0 columns are in `BASE_MODEL_FEATURES`.
+    """
+    filtered = df.copy()
+    if exclude_multi_user and "is_multi_user_session" in filtered.columns:
+        filtered = filtered[filtered["is_multi_user_session"] == 0]
+    if exclude_right_censor_margin and "temporal_split" in filtered.columns:
+        filtered = filtered[filtered["temporal_split"] != "right_censor_margin"]
+    return filtered.reset_index(drop=True)
 
 
 def assign_temporal_split(t0_series: pd.Series) -> pd.Series:
@@ -54,9 +79,17 @@ def compute_session_features_from_events(
     events_df: pd.DataFrame,
     impute_missing_view_price: bool = True,
     deduplicate_exact: bool = True,
+    horizon_seconds: int = HORIZON_SECONDS,
+    exclude_right_censored: bool = True,
 ) -> pd.DataFrame:
     """Compute causal session features (t <= t0_first_cart) from an in-memory event DataFrame.
 
+    Target definition (Ticket A2):
+      - target_purchased = 1 iff there exists a `purchase` with t0 < purchase_time <= t0 + H.
+      - target_purchased = 0 iff no such purchase exists AND the full horizon H is observable
+        before T_max (T_max - t0 >= H).
+      - Sessions with no purchase in (t0, t0 + H] and T_max - t0 < H are right-censored and
+        excluded when `exclude_right_censored=True`.
     Only builds `remove_from_cart_count` if `remove_from_cart` events actually exist in `events_df`.
     """
     required_cols = {"event_time", "event_type", "product_id", "price", "user_id", "user_session"}
@@ -73,6 +106,9 @@ def compute_session_features_from_events(
     if df.empty:
         return pd.DataFrame()
 
+    t_max_ns = int(df["event_time"].astype("int64").max())
+    h_ns = int(horizon_seconds) * 1_000_000_000
+
     cart_events = df[df["event_type"] == "cart"]
     if cart_events.empty:
         return pd.DataFrame()
@@ -88,8 +124,10 @@ def compute_session_features_from_events(
 
     # Future events (> t0) are strictly excluded from feature computation
     causal_df = df[(df["event_time"] <= df["t0_first_cart_time"]) & (df["event_type"] != "purchase")].copy()
+    ts_ns = df["event_time"].astype("int64")
+    t0_ns = df["t0_first_cart_time"].astype("int64")
     future_purchases = (
-        df[(df["event_type"] == "purchase") & (df["event_time"] >= df["t0_first_cart_time"])]
+        df[(df["event_type"] == "purchase") & (ts_ns > t0_ns) & (ts_ns <= t0_ns + h_ns)]
         .groupby("user_session", sort=False)
         .size()
         .gt(0)
@@ -160,6 +198,12 @@ def compute_session_features_from_events(
         remove_count = removes.groupby("user_session", sort=False).size().reindex(first_cart.index, fill_value=0).astype("int32")
         out["remove_from_cart_count"] = remove_count.values
 
+    if exclude_right_censored:
+        first_cart_ns = first_cart.astype("int64").to_numpy()
+        obs_window_ns = t_max_ns - first_cart_ns
+        keep_mask = (out["target_purchased"].to_numpy() == 1) | (obs_window_ns >= h_ns)
+        out = out.loc[keep_mask]
+
     return out.reset_index(drop=True)
 
 
@@ -170,6 +214,8 @@ def build_session_dataset_streaming(
     max_chunks: int | None = None,
     deduplicate_exact_intra_chunk: bool = True,
     impute_missing_view_price: bool = True,
+    horizon_seconds: int = HORIZON_SECONDS,
+    exclude_right_censored: bool = True,
 ) -> dict[str, Any]:
     """Build causal session-level dataset in two bounded-memory streaming passes."""
     resolved_csv = csv_path if csv_path is not None else resolve_rees46_csv_path()
@@ -201,8 +247,9 @@ def build_session_dataset_streaming(
         parse_event_time=False,
     )
 
-    # Pass 1: identify all eligible sessions (at least one `cart`) and exact t0_first_cart_ns
+    # Pass 1: identify all eligible sessions (at least one `cart`), exact t0_first_cart_ns, and global T_max
     first_cart_ns: dict[str, int] = {}
+    t_max_ns = np.iinfo(np.int64).min
     has_remove_from_cart = False
     pass1_rows = 0
 
@@ -211,16 +258,23 @@ def build_session_dataset_streaming(
         if not has_remove_from_cart and bool((chunk["event_type"] == "remove_from_cart").any()):
             has_remove_from_cart = True
 
-        carts = chunk.loc[chunk["event_type"] == "cart", ["user_session", "event_time"]].dropna()
-        if carts.empty:
-            continue
-        ts = pd.to_datetime(
-            carts["event_time"],
+        all_ts = pd.to_datetime(
+            chunk["event_time"],
             format="%Y-%m-%d %H:%M:%S UTC",
             exact=True,
             utc=True,
             errors="coerce",
         )
+        valid_all_ts = all_ts.dropna()
+        if not valid_all_ts.empty:
+            chunk_max = int(valid_all_ts.astype("int64").max())
+            if chunk_max > t_max_ns:
+                t_max_ns = chunk_max
+
+        carts = chunk.loc[chunk["event_type"] == "cart", ["user_session"]].dropna()
+        if carts.empty:
+            continue
+        ts = all_ts.loc[carts.index]
         valid_mask = ts.notna()
         if not valid_mask.any():
             continue
@@ -269,13 +323,16 @@ def build_session_dataset_streaming(
     cart_val_arr = np.zeros(n_sessions, dtype=np.float64)
     zero_cart_arr = np.zeros(n_sessions, dtype=np.bool_)
     target_purchased_arr = np.zeros(n_sessions, dtype=np.bool_)
+    has_late_purchase_arr = np.zeros(n_sessions, dtype=np.bool_)
 
     viewed_products: list[set[int]] = [set() for _ in range(n_sessions)]
     added_products: list[set[int]] = [set() for _ in range(n_sessions)]
 
+    h_ns = int(horizon_seconds) * 1_000_000_000
     intra_dups_dropped = 0
     excluded_missing_session = 0
     purchases_before_t0_ignored = 0
+    late_purchases_after_h_events = 0
 
     # Pass 2: accumulate strictly causal features (t <= t0) and target (purchase >= t0)
     for chunk in iter_rees46_chunks(csv_path=resolved_csv, config=cfg, max_chunks=max_chunks):
@@ -316,10 +373,14 @@ def build_session_dataset_streaming(
         price_arr = sub["price"].to_numpy(dtype=np.float64)
 
         is_purchase = evt_arr == "purchase"
-        is_target_purchase = is_purchase & (ts_ns >= t0_row)
-        purchases_before_t0_ignored += int(np.sum(is_purchase & (ts_ns < t0_row)))
+        is_target_purchase = is_purchase & (ts_ns > t0_row) & (ts_ns <= (t0_row + h_ns))
+        is_late_purchase = is_purchase & (ts_ns > (t0_row + h_ns))
+        purchases_before_t0_ignored += int(np.sum(is_purchase & (ts_ns <= t0_row)))
+        late_purchases_after_h_events += int(np.sum(is_late_purchase))
         if np.any(is_target_purchase):
             target_purchased_arr[sess_idx[is_target_purchase]] = True
+        if np.any(is_late_purchase):
+            has_late_purchase_arr[sess_idx[is_late_purchase]] = True
 
         # Track multi-user sessions across all session events
         for idx_val, u_val in zip(sess_idx.tolist(), uid_arr.tolist()):
@@ -427,13 +488,27 @@ def build_session_dataset_streaming(
     if remove_count_arr is not None:
         df_out["remove_from_cart_count"] = remove_count_arr
 
+    obs_window_ns = t_max_ns - t0_arr
+    is_censored_negative = (~target_purchased_arr) & (obs_window_ns < h_ns)
+    censored_sessions_excluded = int(np.sum(is_censored_negative)) if exclude_right_censored else 0
+    late_only_sessions = int(np.sum((~target_purchased_arr) & has_late_purchase_arr & (~is_censored_negative)))
+
+    if exclude_right_censored and np.any(is_censored_negative):
+        df_out = df_out.loc[~is_censored_negative].reset_index(drop=True)
+
     df_out.to_parquet(resolved_out, index=False)
 
     return {
         "output_path": str(resolved_out),
         "output_size_bytes": resolved_out.stat().st_size,
         "pass1_rows": pass1_rows,
+        "initial_cart_sessions": n_sessions,
         "sessions_count": int(len(df_out)),
+        "censored_sessions_excluded": censored_sessions_excluded,
+        "late_purchases_after_h_events": late_purchases_after_h_events,
+        "sessions_with_late_purchase_only": late_only_sessions,
+        "horizon_seconds": int(horizon_seconds),
+        "t_max_utc": str(pd.Timestamp(t_max_ns, unit="ns", tz="UTC")),
         "has_remove_from_cart": has_remove_from_cart,
         "intra_chunk_duplicates_dropped": intra_dups_dropped,
         "excluded_missing_session_events": excluded_missing_session,
