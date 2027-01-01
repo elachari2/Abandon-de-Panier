@@ -10,9 +10,9 @@ import nbformat
 import pandas as pd
 
 from analytics.src.dataset_config import (
+    CANONICAL_ML_DATASET_PATH,
     EXPECTED_REES46_COLUMNS,
     NOTEBOOKS_DIR,
-    PROCESSED_DATA_DIR,
 )
 from analytics.src.feature_engineering import (
     BASE_MODEL_FEATURES,
@@ -151,10 +151,10 @@ class TestFeatureEngineering(unittest.TestCase):
 
     def test_processed_session_dataset_and_executed_notebook_valid(self) -> None:
         nb_path = NOTEBOOKS_DIR / "04_feature_preparation.ipynb"
-        pq_path = PROCESSED_DATA_DIR / "session_features_oct2019.parquet"
+        pq_path = CANONICAL_ML_DATASET_PATH
 
         self.assertTrue(nb_path.is_file(), f"Missing notebook: {nb_path}")
-        self.assertTrue(pq_path.is_file(), f"Missing processed dataset: {pq_path}")
+        self.assertTrue(pq_path.is_file(), f"Missing canonical Spark ML dataset: {pq_path}")
         self.assertGreater(pq_path.stat().st_size, 0)
 
         nb = nbformat.read(nb_path, as_version=4)
@@ -169,9 +169,14 @@ class TestFeatureEngineering(unittest.TestCase):
         self.assertEqual(len(df), 573_046)
         self.assertEqual(int(df.isna().sum().sum()), 0)
         self.assertNotIn("remove_from_cart_count", df.columns)
+        # Canonical Spark dataset must be pseudonymized (zero raw PII columns)
+        self.assertNotIn("user_id", df.columns)
+        self.assertNotIn("user_session", df.columns)
+        self.assertIn("session_id_hash", df.columns)
+        self.assertEqual(int(df["session_id_hash"].nunique(dropna=False)), 573_046)
         self.assertTrue((df["cart_count"] >= 1).all())
         self.assertTrue((df["session_duration"] >= 0.0).all())
-        self.assertTrue(set(df["target_purchased"].unique()).issubset({0, 1}))
+        self.assertEqual(set(df["target_purchased"].unique()), {0, 1})
 
     def test_horizon_2h_and_right_censoring_rules(self) -> None:
         # T_max = 2019-10-31 23:59:59 UTC
@@ -232,7 +237,7 @@ class TestFeatureEngineering(unittest.TestCase):
         for const_col in CONSTANT_FEATURES_AT_T0:
             self.assertNotIn(const_col, BASE_MODEL_FEATURES)
 
-        pq_path = PROCESSED_DATA_DIR / "session_features_oct2019.parquet"
+        pq_path = CANONICAL_ML_DATASET_PATH
         df = pd.read_parquet(pq_path)
 
         # 1. Confirm constant columns at t0
@@ -261,6 +266,28 @@ class TestFeatureEngineering(unittest.TestCase):
         self.assertLess(val_max, test_min)
         self.assertLess(test_max, margin_min)
         self.assertLess(test_max, pd.Timestamp("2019-10-31 00:00:00", tz="UTC"))
+
+    def test_microsecond_datetime_unit_pandas3_compatibility(self) -> None:
+        """Regression guard (ACT-A06): datetime64[us, UTC] must yield identical ns horizon logic."""
+        rows = [
+            ("2019-10-10 10:00:00 UTC", "view", 101, 10, "a", "b", 100.0, 1, "s_conv"),
+            ("2019-10-10 10:05:00 UTC", "cart", 101, 10, "a", "b", 100.0, 1, "s_conv"),
+            ("2019-10-10 10:10:00 UTC", "purchase", 101, 10, "a", "b", 100.0, 1, "s_conv"),
+            ("2019-10-10 10:05:00 UTC", "cart", 102, 10, "a", "b", 50.0, 2, "s_aband"),
+            ("2019-10-10 13:00:00 UTC", "view", 103, 10, "a", "b", 20.0, 3, "s_tmax"),
+        ]
+        df = pd.DataFrame(rows, columns=list(EXPECTED_REES46_COLUMNS))
+        df["event_time"] = pd.to_datetime(df["event_time"], utc=True).dt.as_unit("us")
+        self.assertEqual(str(df["event_time"].dtype), "datetime64[us, UTC]")
+
+        feats = compute_session_features_from_events(df).set_index("user_session")
+        # Both positive (s_conv) and negative (s_aband) must survive (not falsely right-censored)
+        self.assertEqual(set(feats.index), {"s_conv", "s_aband"})
+        self.assertEqual(int(feats.loc["s_conv", "target_purchased"]), 1)
+        self.assertEqual(int(feats.loc["s_aband", "target_purchased"]), 0)
+        self.assertAlmostEqual(float(feats.loc["s_conv", "session_duration"]), 300.0)
+        self.assertEqual(pd.Timestamp(feats.loc["s_conv", "t0_first_cart_time"]).year, 2019)
+        self.assertEqual(feats.loc["s_conv", "temporal_split"], "train")
 
 
 if __name__ == "__main__":

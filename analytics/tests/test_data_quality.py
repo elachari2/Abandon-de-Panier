@@ -189,6 +189,29 @@ class TestDataQualityChecks(unittest.TestCase):
         self.assertTrue(report.is_file(), f"Missing report: {report}")
         self.assertGreater(report.stat().st_size, 0)
 
+    def test_event_time_validity_microsecond_unit_pandas3_compatibility(self) -> None:
+        """Regression guard (ACT-A06): datetime64[us, UTC] vs prev_valid_timestamp ns comparison."""
+        df = pd.DataFrame(
+            {
+                "event_time": pd.to_datetime(
+                    [
+                        "2019-10-02 10:00:00 UTC",
+                        "2019-10-02 10:05:00 UTC",
+                    ],
+                    utc=True,
+                ).as_unit("us")
+            }
+        )
+        prev_ts = pd.Timestamp("2019-10-02 09:59:00 UTC").as_unit("ns")
+        res = check_event_time_validity(
+            df,
+            expected_start="2019-10-01 00:00:00 UTC",
+            expected_end="2019-10-31 23:59:59 UTC",
+            prev_valid_timestamp=prev_ts,
+        )
+        self.assertEqual(res["chronology_inversions"], 0)
+        self.assertEqual(res["out_of_range_count"], 0)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

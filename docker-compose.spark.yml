@@ -1,0 +1,52 @@
+# Spark 3.5.3 runtime for Structured Streaming (B3), Delta Lake (B4-B6), MLlib (B7), MLflow (B8)
+# Hardened (B11): explicit minimal environment (no blanket `env_file: .env`),
+# MLflow Basic Auth credentials, `no-new-privileges:true`, and memory limit.
+
+services:
+  spark-b3:
+    build:
+      context: .
+      dockerfile: Dockerfile.spark
+    image: panier-abandon-spark:3.5.3-b8
+    container_name: panier-abandon-spark-b3
+    restart: unless-stopped
+    working_dir: /opt/project
+    user: "0:0"
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 6g
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      KAFKA_RAW_TOPIC: ecommerce.raw.events
+      KAFKA_CDC_TOPIC: cdc.public.products
+      KAFKA_DLQ_TOPIC: ecommerce.dlq.events
+      SPARK_MASTER: local[2]
+      SPARK_CHECKPOINT_BASE_DIR: /opt/project/checkpoints/spark
+      SPARK_KAFKA_JARS_DIR: /opt/spark-kafka-jars
+      SPARK_DELTA_JARS_DIR: /opt/spark-delta-jars
+      LAKEHOUSE_ROOT: /opt/lakehouse
+      HMAC_SECRET_KEY: ${HMAC_SECRET_KEY:?Set HMAC_SECRET_KEY in .env}
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+      MLFLOW_TRACKING_USERNAME: ${MLFLOW_TRACKING_USERNAME:-mlflow_svc}
+      MLFLOW_TRACKING_PASSWORD: ${MLFLOW_TRACKING_PASSWORD:?Set MLFLOW_TRACKING_PASSWORD in .env}
+      PYTHONPATH: /opt/project:/opt/spark/python:/opt/spark/python/lib/py4j-0.10.9.7-src.zip:/opt/spark-delta-jars/delta-spark_2.12-3.3.1.jar
+      PYSPARK_PYTHON: python3
+      PYSPARK_DRIVER_PYTHON: python3
+    volumes:
+      - ./:/opt/project
+      - ${USERPROFILE}/.ivy2/jars:/opt/spark-kafka-jars:ro
+      - ${USERPROFILE}/.ivy2/delta-jars-3.3.1:/opt/spark-delta-jars:ro
+      - lakehouse_delta_data:/opt/lakehouse
+      - bi_serving_data:/opt/lakehouse/serving
+    networks:
+      - platform
+    command: ["sleep", "infinity"]
+
+volumes:
+  lakehouse_delta_data:
+  bi_serving_data:
+
+networks:
+  platform:
+    external: true
+    name: abandon-de-panier-main_platform

@@ -1,0 +1,17 @@
+# Extends apache/spark:3.5.3-python3 with:
+# - Great Expectations 0.18.21 (B5/B6 quality)
+# - MLflow Skinny 2.17.2 client + SQLAlchemy <2.1 (B8 Tracking, Model Registry & mlflow.spark)
+# Keeps Spark 3.5.3, OpenJDK 11.0.24, Scala 2.12.18, Python 3.8.10, NumPy 1.24.4, Pandas 2.0.3 intact.
+FROM apache/spark:3.5.3-python3
+
+USER root
+RUN python3 -m pip install --no-cache-dir --upgrade "pip<25" "setuptools<75" "wheel" \
+    && python3 -m pip install --no-cache-dir "great-expectations==0.18.21"
+
+RUN python3 -m pip install --no-cache-dir \
+        "mlflow-skinny==2.17.2" \
+        "sqlalchemy>=1.4.0,<2.1" \
+        "alembic<1.15" \
+        "sqlparse<1" \
+        "numpy==1.24.4" \
+        "pandas==2.0.3"

@@ -19,6 +19,20 @@ from analytics.src.dataset_config import PROCESSED_DATA_DIR, inspect_csv_header
 
 HORIZON_SECONDS: int = 7_200  # Validated H = 2 hours (Ticket A2)
 
+
+def _to_utc_ns_int64(ts: pd.Series) -> pd.Series:
+    """Convert a UTC datetime Series to int64 epoch nanoseconds on both pandas 2.x and 3.x.
+
+    In pandas 3.x (and when reading PyArrow/Spark Parquet columns), UTC datetimes often use
+    microsecond resolution (`datetime64[us, UTC]`). Calling `.astype("int64")` directly on
+    a non-nanosecond series yields microseconds (1000x smaller), corrupting horizon windows
+    and `pd.to_datetime(..., unit="ns")` conversions. Normalizing explicitly to `"ns"`
+    guarantees identical nanosecond epoch integers across all pandas versions.
+    """
+    if hasattr(ts.dt, "as_unit"):
+        return ts.dt.as_unit("ns").astype("int64")
+    return ts.astype("datetime64[ns, UTC]").astype("int64")
+
 # Constant at t0 = first_cart after exact deduplication (nunique == 1 across all 573,046 sessions)
 CONSTANT_FEATURES_AT_T0: tuple[str, ...] = (
     "cart_count",
@@ -106,7 +120,7 @@ def compute_session_features_from_events(
     if df.empty:
         return pd.DataFrame()
 
-    t_max_ns = int(df["event_time"].astype("int64").max())
+    t_max_ns = int(_to_utc_ns_int64(df["event_time"]).max())
     h_ns = int(horizon_seconds) * 1_000_000_000
 
     cart_events = df[df["event_type"] == "cart"]
@@ -124,8 +138,8 @@ def compute_session_features_from_events(
 
     # Future events (> t0) are strictly excluded from feature computation
     causal_df = df[(df["event_time"] <= df["t0_first_cart_time"]) & (df["event_type"] != "purchase")].copy()
-    ts_ns = df["event_time"].astype("int64")
-    t0_ns = df["t0_first_cart_time"].astype("int64")
+    ts_ns = _to_utc_ns_int64(df["event_time"])
+    t0_ns = _to_utc_ns_int64(df["t0_first_cart_time"])
     future_purchases = (
         df[(df["event_type"] == "purchase") & (ts_ns > t0_ns) & (ts_ns <= t0_ns + h_ns)]
         .groupby("user_session", sort=False)
@@ -199,7 +213,7 @@ def compute_session_features_from_events(
         out["remove_from_cart_count"] = remove_count.values
 
     if exclude_right_censored:
-        first_cart_ns = first_cart.astype("int64").to_numpy()
+        first_cart_ns = _to_utc_ns_int64(first_cart).to_numpy()
         obs_window_ns = t_max_ns - first_cart_ns
         keep_mask = (out["target_purchased"].to_numpy() == 1) | (obs_window_ns >= h_ns)
         out = out.loc[keep_mask]
@@ -267,7 +281,7 @@ def build_session_dataset_streaming(
         )
         valid_all_ts = all_ts.dropna()
         if not valid_all_ts.empty:
-            chunk_max = int(valid_all_ts.astype("int64").max())
+            chunk_max = int(_to_utc_ns_int64(valid_all_ts).max())
             if chunk_max > t_max_ns:
                 t_max_ns = chunk_max
 
@@ -282,7 +296,7 @@ def build_session_dataset_streaming(
         carts_valid = pd.DataFrame(
             {
                 "user_session": carts.loc[valid_mask, "user_session"].to_numpy(),
-                "ts_ns": ts.loc[valid_mask].astype("int64").to_numpy(),
+                "ts_ns": _to_utc_ns_int64(ts.loc[valid_mask]).to_numpy(),
             }
         )
         min_per_sess = carts_valid.groupby("user_session", sort=False)["ts_ns"].min()
@@ -363,7 +377,7 @@ def build_session_dataset_streaming(
         if not valid_ts_mask.any():
             continue
         sub = sub.loc[valid_ts_mask]
-        ts_ns = ts.loc[valid_ts_mask].astype("int64").to_numpy()
+        ts_ns = _to_utc_ns_int64(ts.loc[valid_ts_mask]).to_numpy()
 
         sess_idx = sub["user_session"].map(sess_to_idx).to_numpy(dtype=np.int32)
         t0_row = t0_arr[sess_idx]
@@ -516,3 +530,10 @@ def build_session_dataset_streaming(
         "split_counts": df_out["temporal_split"].value_counts().to_dict(),
         "target_counts": df_out["target_purchased"].value_counts().to_dict(),
     }
+
+
+if __name__ == "__main__":
+    import json
+
+    summary = build_session_dataset_streaming()
+    print(json.dumps(summary, indent=2, default=str))

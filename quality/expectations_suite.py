@@ -164,24 +164,80 @@ def validate_causal_ml_dataset(
     parquet_path: Path,
     report_path: Path | None = None,
 ) -> dict[str, Any]:
-    """Validate the A3 causal ML Parquet dataset against B5 quality expectations."""
+    """Validate the A3/B7 causal ML Parquet dataset against B5 quality expectations.
+
+    Supports both the canonical pseudonymized Spark ML dataset (`session_id_hash`)
+    and legacy session datasets (`user_session`), and explicitly guards against
+    single-class target collapse, missing temporal splits, and corrupted timestamps
+    (such as pre-2019 epoch artifacts caused by non-nanosecond pandas casts).
+    """
     df = pd.read_parquet(parquet_path)
     missing_total = int(df.isna().sum().sum())
-    dup_sessions = int(df["user_session"].duplicated().sum())
-    valid_targets = bool(set(df["target_purchased"].unique()).issubset({0, 1}))
+
+    if "session_id_hash" in df.columns:
+        session_key_col = "session_id_hash"
+    elif "user_session" in df.columns:
+        session_key_col = "user_session"
+    else:
+        raise ValueError("Causal ML dataset must contain either 'session_id_hash' or 'user_session'")
+
+    raw_pii_cols_present = [c for c in ("user_id", "user_session") if c in df.columns]
+    dup_sessions = int(df[session_key_col].duplicated().sum())
+
+    unique_targets = set(df["target_purchased"].unique())
+    valid_targets = bool(unique_targets.issubset({0, 1}) and (len(df) < 2 or unique_targets == {0, 1}))
     non_neg_dur = bool((df["session_duration"] >= 0.0).all())
     non_neg_views = bool((df["view_count"] >= 0).all())
 
-    expectations = [
+    expectations: list[dict[str, Any]] = [
         {"expectation": "expect_zero_missing_values", "success": missing_total == 0, "unexpected_count": missing_total},
-        {"expectation": "expect_unique_user_session", "success": dup_sessions == 0, "unexpected_count": dup_sessions},
-        {"expectation": "expect_binary_target_purchased", "success": valid_targets},
+        {
+            "expectation": "expect_unique_session_key",
+            "column": session_key_col,
+            "success": dup_sessions == 0,
+            "unexpected_count": dup_sessions,
+        },
+        {
+            "expectation": "expect_binary_target_purchased_both_classes",
+            "success": valid_targets,
+            "observed_classes": sorted(int(x) for x in unique_targets),
+        },
         {"expectation": "expect_non_negative_session_duration", "success": non_neg_dur},
         {"expectation": "expect_non_negative_view_count", "success": non_neg_views},
     ]
+
+    if "temporal_split" in df.columns:
+        observed_splits = set(df["temporal_split"].astype(str).unique())
+        required_splits = {"train", "validation", "test"}
+        expectations.append(
+            {
+                "expectation": "expect_required_temporal_splits_present",
+                "success": required_splits.issubset(observed_splits),
+                "observed_splits": sorted(observed_splits),
+            }
+        )
+
+    if "t0_first_cart_time" in df.columns:
+        t0_ts = pd.to_datetime(df["t0_first_cart_time"], utc=True, errors="coerce")
+        in_oct_2019 = (
+            t0_ts.notna()
+            & (t0_ts >= pd.Timestamp("2019-10-01 00:00:00", tz="UTC"))
+            & (t0_ts < pd.Timestamp("2019-11-01 00:00:00", tz="UTC"))
+        )
+        expectations.append(
+            {
+                "expectation": "expect_t0_first_cart_time_within_oct_2019_utc",
+                "success": bool(in_oct_2019.all()),
+                "unexpected_count": int((~in_oct_2019).sum()),
+            }
+        )
+
     report = {
         "validated_at_utc": datetime.now(timezone.utc).isoformat(),
         "dataset_path": str(parquet_path),
+        "session_key_column": session_key_col,
+        "raw_pii_absent": len(raw_pii_cols_present) == 0,
+        "raw_pii_columns_present": raw_pii_cols_present,
         "total_rows": int(len(df)),
         "success": all(e["success"] for e in expectations),
         "expectations": expectations,

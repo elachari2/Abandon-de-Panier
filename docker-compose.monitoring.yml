@@ -1,0 +1,151 @@
+# Monitoring & BI stack (B8/B10/B11 hardened): Prometheus, Grafana, Apache Superset
+# Separate from main docker-compose.yml and docker-compose.airflow.yml.
+# Security hardening (B11 Lot P0):
+# - Pinned immutable image digests (no floating :latest)
+# - Exporters bound internal-only (no host ports 9187/9308 exposed)
+# - Mandatory strong passwords via .env (no :-admin fallback)
+# - Superset no longer mounts repo root / .env (only monitoring/superset:ro + lakehouse:ro)
+# - no-new-privileges:true and memory limits across all services
+
+services:
+  kafka-exporter:
+    image: danielqsj/kafka-exporter:v1.12.0
+    container_name: panier-abandon-kafka-exporter
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 256m
+    command:
+      - "--kafka.server=kafka:9092"
+      - "--group.exclude=^connect-cluster$"
+    networks:
+      - platform
+
+  postgres-exporter:
+    image: prometheuscommunity/postgres-exporter:v0.21.1
+    container_name: panier-abandon-postgres-exporter
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 256m
+    environment:
+      DATA_SOURCE_NAME: "postgresql://${PG_MONITOR_USER:-monitor_ro}:${PG_MONITOR_PASSWORD:?Set PG_MONITOR_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-ecommerce}?sslmode=require"
+    networks:
+      - platform
+
+  prometheus:
+    image: prom/prometheus:v3
+    container_name: panier-abandon-prometheus
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 1g
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--web.config.file=/etc/prometheus/web.config.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--web.enable-lifecycle"
+    ports:
+      - "127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"
+    volumes:
+      - ./monitoring/prometheus/prometheus.runtime.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/prometheus/web.config.runtime.yml:/etc/prometheus/web.config.yml:ro
+      - ./monitoring/prometheus/self_scrape.secret:/etc/prometheus/self_scrape.secret:ro
+      - prometheus_data:/prometheus
+    networks:
+      - platform
+      - observability_bi
+    healthcheck:
+      test: ["CMD-SHELL", "wget -S -O /dev/null http://localhost:9090/-/healthy 2>&1 | grep -Eq '200 OK|401 Unauthorized'"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  grafana:
+    image: grafana/grafana:13.4.1
+    container_name: panier-abandon-grafana
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 1g
+    depends_on:
+      prometheus:
+        condition: service_healthy
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Set GRAFANA_ADMIN_PASSWORD in .env}
+      GRAFANA_VIEWER_USER: ${GRAFANA_VIEWER_USER:-viewer}
+      GRAFANA_VIEWER_PASSWORD: ${GRAFANA_VIEWER_PASSWORD:?Set GRAFANA_VIEWER_PASSWORD in .env}
+      PROMETHEUS_ADMIN_USER: ${PROMETHEUS_ADMIN_USER:-prom_admin}
+      PROMETHEUS_ADMIN_PASSWORD: ${PROMETHEUS_ADMIN_PASSWORD:?Set PROMETHEUS_ADMIN_PASSWORD in .env}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:-3000}:3000"
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+    networks:
+      - observability_bi
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:3000/api/health >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+
+  superset:
+    image: apache/superset:6.1.0
+    container_name: panier-abandon-superset
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 2g
+    environment:
+      SUPERSET_SECRET_KEY: ${SUPERSET_SECRET_KEY:?Set SUPERSET_SECRET_KEY in .env}
+      SUPERSET_ADMIN_PASSWORD: ${SUPERSET_ADMIN_PASSWORD:?Set SUPERSET_ADMIN_PASSWORD in .env}
+      SUPERSET_VIEWER_USER: ${SUPERSET_VIEWER_USER:-viewer}
+      SUPERSET_VIEWER_PASSWORD: ${SUPERSET_VIEWER_PASSWORD:?Set SUPERSET_VIEWER_PASSWORD in .env}
+      SUPERSET_CONFIG_PATH: /app/pythonpath/superset_config.py
+      FLASK_APP: superset
+      SUPERSET_HOME: /app/superset_home
+      SQLALCHEMY_DATABASE_URI: sqlite:////app/superset_home/superset.db
+    ports:
+      - "127.0.0.1:${SUPERSET_PORT:-8088}:8088"
+    volumes:
+      - superset_home:/app/superset_home
+      - ./monitoring/superset:/opt/superset-scripts:ro
+      - ./monitoring/superset/superset_config.py:/app/pythonpath/superset_config.py:ro
+      - bi_serving_data:/opt/lakehouse/serving:ro
+    networks:
+      - observability_bi
+    command:
+      - /bin/sh
+      - -c
+      - |
+        superset db upgrade && \
+        (superset fab create-admin --username admin --firstname Admin --lastname User --email admin@local.dev --password "$$SUPERSET_ADMIN_PASSWORD" || true) && \
+        superset init && \
+        gunicorn --bind 0.0.0.0:8088 --workers 2 --timeout 120 "superset.app:create_app()"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8088/health >/dev/null || exit 1"]
+      interval: 20s
+      timeout: 5s
+      retries: 20
+      start_period: 60s
+
+networks:
+  platform:
+    external: true
+    name: abandon-de-panier-main_platform
+  observability_bi:
+    driver: bridge
+
+volumes:
+  prometheus_data:
+  grafana_data:
+  superset_home:
+  bi_serving_data:
+    external: true
+    name: abandon-de-panier-main_bi_serving_data

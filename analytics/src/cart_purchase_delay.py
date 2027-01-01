@@ -57,6 +57,13 @@ class DelayAnalysisConfig:
     deduplicate_exact_intra_chunk: bool = True
 
 
+def _to_utc_ns_int64(ts: pd.Series) -> pd.Series:
+    """Convert a UTC datetime Series to int64 epoch nanoseconds on both pandas 2.x and 3.x."""
+    if hasattr(ts.dt, "as_unit"):
+        return ts.dt.as_unit("ns").astype("int64")
+    return ts.astype("datetime64[ns, UTC]").astype("int64")
+
+
 def _parse_event_time_ns(series: pd.Series) -> pd.Series:
     """Parse UTC timestamps into nullable datetime64[ns, UTC], coercing invalid values to NaT."""
     ts = pd.to_datetime(
@@ -72,6 +79,8 @@ def _parse_event_time_ns(series: pd.Series) -> pd.Series:
         if missing_mask.any():
             fallback = pd.to_datetime(series[missing_mask], utc=True, errors="coerce")
             ts.loc[missing_mask] = fallback
+    if hasattr(ts.dt, "as_unit"):
+        ts = ts.dt.as_unit("ns")
     return ts
 
 
@@ -238,7 +247,7 @@ def compute_cart_purchase_delays_from_events(
         )
         return empty, summarize_session_delays(empty, t_max_ns=0, horizons=horizons)
 
-    t_max_ns = int(df["event_time_parsed"].astype("int64").max())
+    t_max_ns = int(_to_utc_ns_int64(df["event_time_parsed"]).max())
     carts = df[df["event_type"] == "cart"]
     if carts.empty:
         empty = pd.DataFrame(
@@ -258,11 +267,11 @@ def compute_cart_purchase_delays_from_events(
 
     carts_sorted = carts.sort_values("event_time_parsed")
     first_carts = carts_sorted.groupby("user_session", sort=False).first()
-    t0_series = first_carts["event_time_parsed"].astype("int64")
+    t0_series = _to_utc_ns_int64(first_carts["event_time_parsed"])
     first_cart_uid = first_carts["user_id"]
 
     df_cart_sessions = df.join(t0_series.rename("t0_ns"), on="user_session", how="inner")
-    df_cart_sessions["ts_ns"] = df_cart_sessions["event_time_parsed"].astype("int64")
+    df_cart_sessions["ts_ns"] = _to_utc_ns_int64(df_cart_sessions["event_time_parsed"])
 
     multi_user = df_cart_sessions.groupby("user_session", sort=False)["user_id"].nunique().gt(1)
 
@@ -361,7 +370,7 @@ def analyze_cart_purchase_delays_streaming(
 
         valid_ts = ts.dropna()
         if not valid_ts.empty:
-            chunk_max = int(valid_ts.astype("int64").max())
+            chunk_max = int(_to_utc_ns_int64(valid_ts).max())
             if chunk_max > t_max_ns:
                 t_max_ns = chunk_max
 
@@ -372,7 +381,7 @@ def analyze_cart_purchase_delays_streaming(
         carts_valid = pd.DataFrame(
             {
                 "user_session": chunk.loc[cart_mask, "user_session"].to_numpy(),
-                "ts_ns": ts.loc[cart_mask].astype("int64").to_numpy(),
+                "ts_ns": _to_utc_ns_int64(ts.loc[cart_mask]).to_numpy(),
             }
         )
         min_per_sess = carts_valid.groupby("user_session", sort=False)["ts_ns"].min()
@@ -432,7 +441,7 @@ def analyze_cart_purchase_delays_streaming(
 
         sub = sub.iloc[valid_ts_mask]
         idx_arr = idx_arr[valid_ts_mask]
-        ts_arr = ts.iloc[valid_ts_mask].astype("int64").to_numpy()
+        ts_arr = _to_utc_ns_int64(ts.iloc[valid_ts_mask]).to_numpy()
         ev_arr = sub["event_type"].to_numpy()
         uid_arr = sub["user_id"].fillna(-1).astype("int64").to_numpy()
         t0_sub = t0_arr[idx_arr]

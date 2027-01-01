@@ -1,52 +1,58 @@
 {
-  "dashboard_title": "Panier Abandon - Business KPIs (Gold & ML Predictions)",
-  "description": "Strict separation of observed Gold business metrics and ML abandonment predictions (B8)",
+  "dashboard_title": "Panier Abandon - Business KPIs (Delta Gold Serving & B7 ML Reference)",
+  "description": "Strict separation of observed Delta Lake Gold business metrics (read-only SQLite serving) and B7 ML model evaluation metrics",
+  "database": {
+    "name": "Panier Abandon Gold (Read-Only)",
+    "sqlalchemy_uri": "sqlite:////opt/lakehouse/serving/gold_bi.sqlite?mode=ro",
+    "read_only": true,
+    "source_of_truth": "/opt/lakehouse/gold/*"
+  },
   "datasets": [
     {
-      "name": "gold_session_kpis",
-      "source": "lakehouse/data/gold/session_kpis.parquet",
-      "metrics": [
-        "total_events",
-        "total_sessions",
-        "cart_sessions",
-        "observed_purchases",
-        "observed_conversion_rate"
-      ]
+      "name": "gold_funnel_cube",
+      "source": "Delta /opt/lakehouse/gold/funnel_cube -> SQLite gold_funnel_cube",
+      "metrics": ["views_count", "cart_count", "purchase_count", "active_sessions", "view_to_cart_rate", "cart_to_purchase_rate", "conversion_rate"]
     },
     {
-      "name": "causal_oct2019_and_predictions",
-      "source": "analytics/data/processed/session_features_oct2019.parquet",
-      "metrics": [
-        "cart_to_purchase_2h_rate",
-        "abandonment_rate_2h",
-        "predicted_abandon_probability"
-      ]
+      "name": "gold_kpi_hourly",
+      "source": "Delta /opt/lakehouse/gold/kpi_hourly -> SQLite gold_kpi_hourly",
+      "metrics": ["views_count", "cart_count", "purchase_count", "active_sessions", "sessions_with_cart", "converted_sessions", "conversion_rate", "total_purchase_value"]
+    },
+    {
+      "name": "gold_session_features",
+      "source": "Delta /opt/lakehouse/gold/session_features -> SQLite gold_session_features",
+      "metrics": ["view_count", "session_duration", "total_cart_value", "target_purchased"]
+    },
+    {
+      "name": "gold_ml_model_metrics",
+      "source": "B7 training summary JSON -> SQLite gold_ml_model_metrics (separated from Gold observations)",
+      "metrics": ["roc_auc", "pr_auc", "accuracy", "precision", "recall", "f1_score"]
     }
   ],
   "charts": [
     {
-      "id": "kpi_events_sessions",
-      "title": "Volumetrie Evenements & Sessions",
+      "id": "kpi_hourly_overview",
+      "title": "KPIs Horaires E-Commerce (gold_kpi_hourly)",
       "type": "big_number_total",
-      "sql": "SELECT COUNT(*) AS total_sessions, SUM(view_count) AS total_views, SUM(target_purchased) AS observed_purchases_2h FROM causal_oct2019"
+      "sql": "SELECT SUM(views_count) AS views_count, SUM(cart_count) AS cart_count, SUM(purchase_count) AS purchase_count, SUM(active_sessions) AS active_sessions, SUM(converted_sessions) AS converted_sessions FROM gold_kpi_hourly"
     },
     {
-      "id": "kpi_conversion_rate",
-      "title": "Taux de Conversion vs Abandon (H = 2h)",
-      "type": "pie",
-      "sql": "SELECT target_purchased, COUNT(*) AS sessions FROM causal_oct2019 GROUP BY target_purchased"
+      "id": "funnel_by_category",
+      "title": "Funnel Vues / Paniers / Achats par Categorie (gold_funnel_cube)",
+      "type": "bar",
+      "sql": "SELECT COALESCE(category_code, 'unknown') AS category, SUM(views_count) AS views, SUM(cart_count) AS carts, SUM(purchase_count) AS purchases FROM gold_funnel_cube GROUP BY 1 ORDER BY views DESC LIMIT 15"
     },
     {
-      "id": "behavior_by_hour",
-      "title": "Comportement par Heure (Vues, Duree, Valeur Panier)",
-      "type": "line",
-      "sql": "SELECT session_start_hour, AVG(view_count) AS avg_views, AVG(total_cart_value) AS avg_cart_value, AVG(target_purchased) AS conv_rate FROM causal_oct2019 GROUP BY session_start_hour ORDER BY session_start_hour"
+      "id": "session_features_summary",
+      "title": "Sessions Causales ML (gold_session_features)",
+      "type": "table",
+      "sql": "SELECT temporal_split, COUNT(*) AS sessions, AVG(view_count) AS avg_views, AVG(total_cart_value) AS avg_cart_value, AVG(target_purchased) AS conversion_rate_2h FROM gold_session_features GROUP BY temporal_split"
     },
     {
-      "id": "ml_prediction_risk_distribution",
-      "title": "Distribution du Risque d'Abandon Predit (ML)",
-      "type": "histogram",
-      "sql": "SELECT predicted_abandon_prob, COUNT(*) AS sessions FROM ml_predictions GROUP BY 1"
+      "id": "b7_ml_model_comparison",
+      "title": "Comparaison des Modeles Spark MLlib B7 (gold_ml_model_metrics)",
+      "type": "bar",
+      "sql": "SELECT model_family, split_name, roc_auc, pr_auc, f1_score FROM gold_ml_model_metrics ORDER BY split_name, roc_auc DESC"
     }
   ]
 }

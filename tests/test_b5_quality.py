@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pandas as pd
 
+from analytics.src.dataset_config import CANONICAL_ML_DATASET_PATH
 from quality.expectations_suite import validate_causal_ml_dataset, validate_events_dataframe
 
 
@@ -49,10 +50,35 @@ class TestB5Quality(unittest.TestCase):
             self.assertIn("invalid_price", q_df.loc[0, "rejection_reasons"])
 
     def test_causal_parquet_passes_b5_validation(self) -> None:
-        pq = Path("analytics/data/processed/session_features_oct2019.parquet")
-        report = validate_causal_ml_dataset(pq)
-        self.assertTrue(report["success"])
+        report = validate_causal_ml_dataset(CANONICAL_ML_DATASET_PATH)
+        self.assertTrue(report["success"], report)
         self.assertEqual(report["total_rows"], 573_046)
+        self.assertEqual(report["session_key_column"], "session_id_hash")
+        self.assertTrue(report["raw_pii_absent"])
+
+    def test_corrupted_1970_single_class_parquet_rejected(self) -> None:
+        """Regression guard (ACT-A06): reject single-class / 1970-date corrupted datasets."""
+        df = pd.DataFrame(
+            {
+                "user_session": ["s1", "s2"],
+                "t0_first_cart_time": pd.to_datetime(
+                    ["1970-01-19 03:20:00 UTC", "1970-01-19 03:21:00 UTC"], utc=True
+                ),
+                "temporal_split": ["train", "train"],
+                "session_duration": [0.0, 1.0],
+                "view_count": [1, 2],
+                "target_purchased": [1, 1],
+            }
+        )
+        with tempfile.TemporaryDirectory() as tmpdir:
+            bad_pq = Path(tmpdir) / "corrupted.parquet"
+            df.to_parquet(bad_pq, index=False)
+            report = validate_causal_ml_dataset(bad_pq)
+            self.assertFalse(report["success"])
+            failed = {e["expectation"] for e in report["expectations"] if not e["success"]}
+            self.assertIn("expect_binary_target_purchased_both_classes", failed)
+            self.assertIn("expect_required_temporal_splits_present", failed)
+            self.assertIn("expect_t0_first_cart_time_within_oct_2019_utc", failed)
 
 
 if __name__ == "__main__":

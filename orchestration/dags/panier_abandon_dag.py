@@ -1,12 +1,13 @@
-"""Airflow DAG for Panier Abandon batch orchestration (Ticket B7).
+"""Legacy Airflow DAG kept for backward compatibility (Ticket B7 -> superseded by B9).
 
-Orchestrates batch data preparation, quality validation, Gold aggregations,
-and MLflow model training/evaluation. Does NOT orchestrate individual Kafka
-micro-events (handled continuously by Spark Structured Streaming).
+Schedule is disabled (`None`) and the DAG is explicitly paused in Airflow so it
+cannot trigger legacy pandas/scikit-learn runs automatically. Replaced by the five
+modular B9 DAGs (`panier_abandon_{bronze,silver,gold,ml,global}_pipeline`).
 """
 
 from __future__ import annotations
 
+import os
 from datetime import datetime, timedelta
 
 try:
@@ -28,10 +29,10 @@ DEFAULT_ARGS = {
 
 DAG_CONFIG = {
     "dag_id": "panier_abandon_batch_pipeline",
-    "schedule": "0 2 * * *",
+    "schedule": None,
     "catchup": False,
     "max_active_runs": 1,
-    "tags": ["panier-abandon", "medallion", "quality", "mlflow"],
+    "tags": ["panier-abandon", "legacy", "paused"],
 }
 
 
@@ -39,10 +40,13 @@ def build_dag():
     if DAG is None or BashOperator is None:
         return None
 
+    project_root = os.getenv("PANIER_ABANDON_PROJECT_ROOT", "/opt/project")
+    task_env = {"PYTHONPATH": project_root}
+
     with DAG(
         dag_id=DAG_CONFIG["dag_id"],
         default_args=DEFAULT_ARGS,
-        description="Orchestrate causal feature prep, B5 quality checks, Gold KPIs, and MLflow training",
+        description="[LEGACY — PAUSED] Superseded by modular B9 DAGs; schedule disabled to avoid unintended runs",
         schedule=DAG_CONFIG["schedule"],
         start_date=datetime(2026, 12, 1),
         catchup=DAG_CONFIG["catchup"],
@@ -52,6 +56,9 @@ def build_dag():
         prepare_features = BashOperator(
             task_id="prepare_causal_session_features",
             bash_command="python -m analytics.src.feature_engineering",
+            cwd=project_root,
+            env=task_env,
+            append_env=True,
         )
 
         quality_validation = BashOperator(
@@ -63,16 +70,25 @@ def build_dag():
                 "Path('quality/reports/causal_ml_quality.json')); "
                 "assert r['success'], r\""
             ),
+            cwd=project_root,
+            env=task_env,
+            append_env=True,
         )
 
         build_gold_kpis = BashOperator(
             task_id="refresh_gold_session_kpis",
             bash_command="python -c \"from lakehouse.medallion_runner import consume_kafka_to_medallion; consume_kafka_to_medallion()\"",
+            cwd=project_root,
+            env=task_env,
+            append_env=True,
         )
 
         train_and_register_mlflow = BashOperator(
             task_id="train_and_register_mlflow_models",
             bash_command="python -m ml.train_pipeline",
+            cwd=project_root,
+            env=task_env,
+            append_env=True,
         )
 
         prepare_features >> quality_validation >> build_gold_kpis >> train_and_register_mlflow

@@ -15,6 +15,8 @@ ANALYTICS_ROOT: Path = Path(__file__).resolve().parents[1]
 PROJECT_ROOT: Path = ANALYTICS_ROOT.parent
 
 CANONICAL_RAW_DATA_DIR: Path = PROJECT_ROOT / "data" / "raw"
+CANONICAL_PROCESSED_DATA_DIR: Path = PROJECT_ROOT / "data" / "processed"
+CANONICAL_ML_DATASET_PATH: Path = CANONICAL_PROCESSED_DATA_DIR / "session_features_oct2019_spark.parquet"
 ANALYTICS_DATA_DIR: Path = ANALYTICS_ROOT / "data"
 ANALYTICS_RAW_DATA_DIR: Path = ANALYTICS_DATA_DIR / "raw"
 PROCESSED_DATA_DIR: Path = ANALYTICS_DATA_DIR / "processed"

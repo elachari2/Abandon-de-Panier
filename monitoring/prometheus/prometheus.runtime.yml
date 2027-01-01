@@ -1,0 +1,20 @@
+global:
+  scrape_interval: 15s
+
+# Only targets exposing real Prometheus /metrics endpoints are scraped.
+# Debezium Connect (:8083) exposes REST status JSON rather than /metrics;
+# its replication slot health is monitored cleanly via postgres-exporter
+# (`pg_replication_slots_active{slot_name="debezium_products_slot"}`).
+scrape_configs:
+  - job_name: "prometheus"
+    basic_auth:
+      username: "prom_admin"
+      password_file: "/etc/prometheus/self_scrape.secret"
+    static_configs:
+      - targets: ["localhost:9090"]
+  - job_name: "kafka"
+    static_configs:
+      - targets: ["kafka-exporter:9308"]
+  - job_name: "postgres"
+    static_configs:
+      - targets: ["postgres-exporter:9187"]

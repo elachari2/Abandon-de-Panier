@@ -1,0 +1,11 @@
+.venv/
+venv/
+data/raw/*
+!data/raw/.gitkeep
+analytics/data/processed/*
+ml/mlruns/
+ml/artifacts/
+__pycache__/
+*.pyc
+.env
+.git/

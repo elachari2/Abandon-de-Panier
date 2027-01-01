@@ -271,7 +271,7 @@ def _build_candidates() -> tuple[str, list[tuple[str, Any, dict[str, Any]]]]:
 
 
 def run_ml_training_pipeline(
-    parquet_path: Path = Path("analytics/data/processed/session_features_oct2019.parquet"),
+    parquet_path: Path = Path("data/processed/session_features_oct2019_spark.parquet"),
     tracking_uri: str = "file:./ml/mlruns",
     output_dir: Path = Path("ml/artifacts"),
     experiment_name: str = "panier-abandon-oct2019-h2h",

@@ -16,7 +16,7 @@ from pathlib import Path
 import pandas as pd
 
 from analytics.src.chunk_reader import ChunkReaderConfig, iter_rees46_chunks
-from analytics.src.dataset_config import EXPECTED_REES46_COLUMNS
+from analytics.src.dataset_config import CANONICAL_ML_DATASET_PATH, EXPECTED_REES46_COLUMNS
 from ingestion.producers.rees46_producer import ProducerSettings, REES46KafkaProducer
 from lakehouse.medallion_runner import run_medallion_batch
 from ml.train_pipeline import run_ml_training_pipeline
@@ -101,11 +101,11 @@ class TestEndToEndPipeline(unittest.TestCase):
             self.assertTrue(q_rep["success"])
             self.assertEqual(silver_df.loc[0, "user_pseudo_id"], pseudonymize_identifier(1001, secret=secret))
 
-            # 8-9. ML + MLflow on causal dataset
-            pq_real = Path("analytics/data/processed/session_features_oct2019.parquet")
-            if pq_real.is_file():
-                q_ml = validate_causal_ml_dataset(pq_real)
-                self.assertTrue(q_ml["success"])
+            # 8-9. ML + MLflow on canonical pseudonymized causal dataset
+            if CANONICAL_ML_DATASET_PATH.is_file():
+                q_ml = validate_causal_ml_dataset(CANONICAL_ML_DATASET_PATH)
+                self.assertTrue(q_ml["success"], q_ml)
+                self.assertTrue(q_ml["raw_pii_absent"])
 
             # 10-11. Superset & Grafana specs + RGPD .gitignore audit
             self.assertTrue(Path("monitoring/superset/superset_dashboard_spec.json").is_file())

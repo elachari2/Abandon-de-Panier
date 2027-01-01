@@ -1,0 +1,79 @@
+{
+  "title": "Panier Abandon - Technical Observability (Kafka, Postgres, CDC Slot, Prometheus)",
+  "uid": "panier-abandon-tech-b8",
+  "tags": ["kafka", "postgres", "cdc", "prometheus", "infrastructure"],
+  "schemaVersion": 39,
+  "version": 4,
+  "editable": true,
+  "timezone": "utc",
+  "time": { "from": "now-1h", "to": "now" },
+  "refresh": "15s",
+  "panels": [
+    {
+      "id": 1,
+      "title": "Scrape Targets Health (Prometheus, Kafka Exporter, Postgres Exporter)",
+      "type": "stat",
+      "gridPos": { "h": 5, "w": 24, "x": 0, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus-main" },
+      "targets": [
+        { "refId": "A", "expr": "up{job=~\"prometheus|kafka|postgres\"}", "legendFormat": "{{job}}" },
+        { "refId": "B", "expr": "kafka_brokers", "legendFormat": "kafka_brokers" },
+        { "refId": "C", "expr": "pg_up", "legendFormat": "pg_up" },
+        { "refId": "D", "expr": "pg_replication_slots_active{slot_name=\"debezium_products_slot\"}", "legendFormat": "cdc_slot_active" }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Kafka Offsets by Partition (ecommerce.* & cdc.*)",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 5 },
+      "datasource": { "type": "prometheus", "uid": "prometheus-main" },
+      "targets": [
+        { "refId": "A", "expr": "kafka_topic_partition_current_offset{topic=~\"ecommerce.*|cdc.*\"}", "legendFormat": "{{topic}} [p{{partition}}]" }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Kafka Total Messages by Topic & ISR Health",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 5 },
+      "datasource": { "type": "prometheus", "uid": "prometheus-main" },
+      "targets": [
+        { "refId": "A", "expr": "sum by (topic) (kafka_topic_partition_current_offset{topic=~\"ecommerce.*|cdc.*\"})", "legendFormat": "total {{topic}}" },
+        { "refId": "B", "expr": "sum(kafka_topic_partition_in_sync_replica{topic=~\"ecommerce.*|cdc.*\"})", "legendFormat": "isr_partitions_total" },
+        { "refId": "C", "expr": "sum(kafka_topic_partitions{topic=~\"ecommerce.*|cdc.*\"})", "legendFormat": "partitions_total" }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "PostgreSQL Active Connections (ecommerce, mlflow, airflow)",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 13 },
+      "datasource": { "type": "prometheus", "uid": "prometheus-main" },
+      "targets": [
+        { "refId": "A", "expr": "pg_stat_database_numbackends{datname=~\"ecommerce|mlflow|airflow\"}", "legendFormat": "backends ({{datname}})" }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "PostgreSQL Transactions Committed/s & WAL Size",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 13 },
+      "datasource": { "type": "prometheus", "uid": "prometheus-main" },
+      "targets": [
+        { "refId": "A", "expr": "rate(pg_stat_database_xact_commit{datname=~\"ecommerce|mlflow|airflow\"}[1m])", "legendFormat": "tx commit/s ({{datname}})" }
+      ]
+    },
+    {
+      "id": 6,
+      "title": "PostgreSQL Isolated Databases Size (Bytes) & Debezium WAL Lag",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 21 },
+      "datasource": { "type": "prometheus", "uid": "prometheus-main" },
+      "targets": [
+        { "refId": "A", "expr": "pg_database_size_bytes{datname=~\"ecommerce|mlflow|airflow\"}", "legendFormat": "db_size_bytes ({{datname}})" },
+        { "refId": "B", "expr": "pg_replication_slots_pg_wal_lsn_diff{slot_name=\"debezium_products_slot\"}", "legendFormat": "debezium_wal_lsn_diff_bytes" }
+      ]
+    }
+  ]
+}

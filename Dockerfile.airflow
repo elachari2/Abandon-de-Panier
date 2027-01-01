@@ -1,0 +1,9 @@
+# Custom Apache Airflow 3.4.1 image with only the missing Python dependencies
+# required by the 4 tasks of `panier_abandon_batch_pipeline`.
+# Already included in base image: pandas, numpy, pyarrow, scikit-learn, scipy, joblib, python-dotenv.
+FROM apache/airflow:3.4.1
+
+USER airflow
+RUN pip install --no-cache-dir \
+    "mlflow-skinny==3.19.0" \
+    "kafka-python-ng==2.2.3"

@@ -1,0 +1,106 @@
+# Apache Airflow 3.4.1 — LocalExecutor + Dedicated PostgreSQL Role `airflow_svc` (B9 -> Hardened B11)
+# Security hardening (B11 Lot P1 + P2):
+# - Dedicated non-superuser PostgreSQL role `airflow_svc` (isolated to `airflow` DB only)
+# - Direct `/var/run/docker.sock` REMOVED from Airflow; replaced by `spark-docker-proxy`
+#   which strictly allowlists inspect/exec on `panier-abandon-spark-b3` ONLY (HTTP 403 otherwise)
+# - Minimal explicit environment (no blanket `env_file: .env`, no superuser password)
+# - MLflow Basic Auth credentials injected cleanly
+# - `no-new-privileges:true` and memory limits
+
+services:
+  spark-docker-proxy:
+    image: panier-abandon-mlflow:2.17.2-b11
+    container_name: panier-abandon-spark-proxy
+    hostname: spark-docker-proxy
+    restart: unless-stopped
+    user: "1001:0"
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 128m
+    environment:
+      ALLOWED_CONTAINER: ${SPARK_CONTAINER_NAME:-panier-abandon-spark-b3}
+      DOCKER_SOCK_PATH: /var/run/docker.sock
+      PROXY_LISTEN_HOST: 0.0.0.0
+      PROXY_LISTEN_PORT: "2375"
+      PYTHONUNBUFFERED: "1"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./security/docker_exec_proxy.py:/opt/docker_exec_proxy.py:ro
+    networks:
+      - airflow_proxy
+    command: ["python3", "/opt/docker_exec_proxy.py"]
+    healthcheck:
+      test: ["CMD-SHELL", "python3 -c \"import urllib.request; assert urllib.request.urlopen('http://127.0.0.1:2375/_ping', timeout=3).status == 200\""]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+
+  airflow:
+    build:
+      context: .
+      dockerfile: Dockerfile.airflow
+    image: panier-abandon-airflow:3.4.1
+    container_name: panier-abandon-airflow
+    hostname: airflow
+    restart: unless-stopped
+    depends_on:
+      spark-docker-proxy:
+        condition: service_healthy
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 2g
+    command: standalone
+    environment:
+      AIRFLOW__CORE__EXECUTOR: LocalExecutor
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: "postgresql+psycopg2://${PG_AIRFLOW_USER:-airflow_svc}:${PG_AIRFLOW_PASSWORD:?Set PG_AIRFLOW_PASSWORD in .env}@postgres:5432/${AIRFLOW_POSTGRES_DB:-airflow}"
+      AIRFLOW__CORE__DAGS_FOLDER: /opt/airflow/dags
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "true"
+      AIRFLOW__CORE__MAX_ACTIVE_RUNS_PER_DAG: "1"
+      AIRFLOW__API__PORT: "8080"
+      AIRFLOW_POSTGRES_DB: ${AIRFLOW_POSTGRES_DB:-airflow}
+      AIRFLOW_SPARK_POOL: ${AIRFLOW_SPARK_POOL:-spark_lakehouse_pool}
+      AIRFLOW_REPORTS_DIR: /opt/project/orchestration/reports
+      PANIER_ABANDON_PROJECT_ROOT: /opt/project
+      PYTHONPATH: /opt/project
+      DOCKER_HOST: tcp://spark-docker-proxy:2375
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      DEBEZIUM_CONNECT_URL: ${DEBEZIUM_CONNECT_URL:-http://connect:8083}
+      MLFLOW_TRACKING_URI: ${MLFLOW_TRACKING_URI:-http://mlflow:5000}
+      MLFLOW_TRACKING_USERNAME: ${MLFLOW_TRACKING_USERNAME:-mlflow_svc}
+      MLFLOW_TRACKING_PASSWORD: ${MLFLOW_TRACKING_PASSWORD:?Set MLFLOW_TRACKING_PASSWORD in .env}
+      PG_DEBEZIUM_USER: ${PG_DEBEZIUM_USER:-debezium_cdc}
+      PG_DEBEZIUM_PASSWORD: ${PG_DEBEZIUM_PASSWORD:?Set PG_DEBEZIUM_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-ecommerce}
+      SPARK_CONTAINER_NAME: ${SPARK_CONTAINER_NAME:-panier-abandon-spark-b3}
+      LAKEHOUSE_ROOT: ${LAKEHOUSE_ROOT:-/opt/lakehouse}
+      REES46_RAW_DIR: /opt/project/data/raw
+      MLFLOW_DISABLE_AGENT_HINT: "1"
+    ports:
+      - "127.0.0.1:${AIRFLOW_PORT:-8080}:8080"
+    volumes:
+      - airflow_data:/opt/airflow
+      - ./:/opt/project
+      - ./orchestration/dags:/opt/airflow/dags:ro
+    networks:
+      - platform
+      - airflow_proxy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8080/api/v2/monitor/health >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 20
+      start_period: 45s
+
+networks:
+  platform:
+    external: true
+    name: abandon-de-panier-main_platform
+  airflow_proxy:
+    driver: bridge
+    internal: true
+
+volumes:
+  airflow_data:

@@ -16,7 +16,27 @@ data/raw/*
 !data/raw/.gitkeep
 data/samples/*
 !data/samples/.gitkeep
+data/processed/*.parquet
+analytics/data/processed/*.parquet
+lakehouse/data/**/*.parquet
+ml/mlruns/
+mlruns/
+ml/artifacts/*.joblib
+checkpoints/
+/docs/
+streaming/producer/rejected_events.jsonl
+orchestration/reports/*.json
+monitoring/prometheus/web.config.runtime.yml
+monitoring/prometheus/self_scrape.secret
+backups/
 *.log
+*.key
+*.pem
+*.enc
+*.age
+*.gpg
+*.sqlite
+*.db
 
 # Editors and operating systems
 .vscode/

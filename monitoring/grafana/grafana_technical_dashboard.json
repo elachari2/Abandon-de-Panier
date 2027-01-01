@@ -1,46 +1,60 @@
 {
-  "title": "Panier Abandon - Technical Observability (Kafka, Spark, Postgres, System)",
+  "title": "Panier Abandon - Technical Observability (Kafka, Postgres, CDC Slot, Prometheus)",
   "uid": "panier-abandon-tech-b8",
-  "tags": ["kafka", "spark", "postgres", "infrastructure"],
+  "tags": ["kafka", "postgres", "cdc", "prometheus", "infrastructure"],
   "panels": [
     {
       "id": 1,
-      "title": "Services Health (Kafka, Connect, PostgreSQL)",
+      "title": "Scrape Targets Health (Prometheus, Kafka Exporter, Postgres Exporter)",
       "type": "stat",
-      "targets": [{"expr": "up{job=~'kafka|connect|postgres'}"}]
+      "targets": [
+        {"expr": "up{job=~\"prometheus|kafka|postgres\"}"},
+        {"expr": "kafka_brokers"},
+        {"expr": "pg_up"},
+        {"expr": "pg_replication_slots_active{slot_name=\"debezium_products_slot\"}"}
+      ]
     },
     {
       "id": 2,
-      "title": "Kafka Messages In / Sec (ecommerce.raw.events & cdc.public.products)",
+      "title": "Kafka Offsets by Partition (ecommerce.* & cdc.*)",
       "type": "timeseries",
-      "targets": [{"expr": "rate(kafka_server_brokertopicmetrics_messagesin_total[1m])"}]
+      "targets": [
+        {"expr": "kafka_topic_partition_current_offset{topic=~\"ecommerce.*|cdc.*\"}"}
+      ]
     },
     {
       "id": 3,
-      "title": "Kafka Consumer Lag & DLQ Rate",
+      "title": "Kafka Total Messages by Topic & ISR Health",
       "type": "timeseries",
       "targets": [
-        {"expr": "kafka_consumergroup_lag"},
-        {"expr": "rate(kafka_server_brokertopicmetrics_messagesin_total{topic='ecommerce.dlq.events'}[5m])"}
+        {"expr": "sum by (topic) (kafka_topic_partition_current_offset{topic=~\"ecommerce.*|cdc.*\"})"},
+        {"expr": "sum(kafka_topic_partition_in_sync_replica{topic=~\"ecommerce.*|cdc.*\"})"},
+        {"expr": "kafka_consumergroup_members{consumergroup=\"connect-cluster\"}"}
       ]
     },
     {
       "id": 4,
-      "title": "Spark Structured Streaming Batch Latency & Input Rows/s",
+      "title": "PostgreSQL Active Connections (ecommerce, mlflow, airflow)",
       "type": "timeseries",
       "targets": [
-        {"expr": "spark_streaming_batch_duration_ms"},
-        {"expr": "spark_streaming_input_rows_per_sec"}
+        {"expr": "pg_stat_database_numbackends{datname=~\"ecommerce|mlflow|airflow\"}"}
       ]
     },
     {
       "id": 5,
-      "title": "System CPU, Memory & Disk Usage",
-      "type": "gauge",
+      "title": "PostgreSQL Transactions Committed/s",
+      "type": "timeseries",
       "targets": [
-        {"expr": "100 - (avg(rate(node_cpu_seconds_total{mode='idle'}[5m])) * 100)"},
-        {"expr": "(1 - (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)) * 100"},
-        {"expr": "(1 - (node_filesystem_avail_bytes / node_filesystem_size_bytes)) * 100"}
+        {"expr": "rate(pg_stat_database_xact_commit{datname=~\"ecommerce|mlflow|airflow\"}[1m])"}
+      ]
+    },
+    {
+      "id": 6,
+      "title": "PostgreSQL Isolated Databases Size & Debezium WAL Lag",
+      "type": "timeseries",
+      "targets": [
+        {"expr": "pg_database_size_bytes{datname=~\"ecommerce|mlflow|airflow\"}"},
+        {"expr": "pg_replication_slots_pg_wal_lsn_diff{slot_name=\"debezium_products_slot\"}"}
       ]
     }
   ]

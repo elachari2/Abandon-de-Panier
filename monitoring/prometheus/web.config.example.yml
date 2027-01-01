@@ -1,0 +1,3 @@
+# Example Prometheus Basic Auth configuration (copy/generate as web.config.runtime.yml, gitignored)
+basic_auth_users:
+  prom_admin: "$2b$12$REPLACE_WITH_BCRYPT_HASH"

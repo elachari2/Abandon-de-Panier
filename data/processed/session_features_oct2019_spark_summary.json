@@ -1,0 +1,33 @@
+{
+  "output_path": "data\\processed\\session_features_oct2019_spark.parquet",
+  "output_size_bytes": 128124556,
+  "pass1_rows": 42448764,
+  "initial_cart_sessions": 573097,
+  "sessions_count": 573046,
+  "censored_sessions_excluded": 51,
+  "late_purchases_after_h_events": 480,
+  "sessions_with_late_purchase_only": 118,
+  "horizon_seconds": 7200,
+  "t_max_utc": "2019-10-31 23:59:59+00:00",
+  "has_remove_from_cart": false,
+  "intra_chunk_duplicates_dropped": 28316,
+  "excluded_missing_session_events": 2,
+  "purchases_before_t0_ignored": 13740,
+  "split_counts": {
+    "train": 372132,
+    "validation": 114220,
+    "test": 76019,
+    "right_censor_margin": 10675
+  },
+  "target_counts": {
+    "1": 290111,
+    "0": 282935
+  },
+  "pseudonymized_hmac": true,
+  "raw_pii_columns_removed": [
+    "user_id",
+    "user_session"
+  ],
+  "parquet_timestamp_unit": "us",
+  "elapsed_seconds": 790.12
+}

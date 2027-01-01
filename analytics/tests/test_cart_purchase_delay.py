@@ -155,6 +155,23 @@ class TestCartPurchaseDelay(unittest.TestCase):
             self.assertEqual(summary["metadata"]["invalid_timestamp_rows"], 1)
             self.assertTrue(parquet_path.is_file())
 
+    def test_microsecond_datetime_unit_pandas3_compatibility(self) -> None:
+        """Regression guard (ACT-A06): datetime64[us, UTC] must compute exact second delays."""
+        df = pd.DataFrame(
+            [
+                {"event_time": "2019-10-10 10:00:00 UTC", "event_type": "view", "user_id": 1, "user_session": "s1"},
+                {"event_time": "2019-10-10 10:02:00 UTC", "event_type": "cart", "user_id": 1, "user_session": "s1"},
+                {"event_time": "2019-10-10 10:07:00 UTC", "event_type": "purchase", "user_id": 1, "user_session": "s1"},
+            ]
+        )
+        df["event_time"] = pd.to_datetime(df["event_time"], utc=True).dt.as_unit("us")
+        self.assertEqual(str(df["event_time"].dtype), "datetime64[us, UTC]")
+
+        sessions_df, summary = compute_cart_purchase_delays_from_events(df)
+        self.assertEqual(len(sessions_df), 1)
+        self.assertAlmostEqual(float(sessions_df.loc[0, "delta_t_seconds"]), 300.0)
+        self.assertTrue(summary["t_max_utc"].startswith("2019-10-10"))
+
 
 if __name__ == "__main__":
     unittest.main()

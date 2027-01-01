@@ -138,9 +138,16 @@ def check_event_time_validity(
     inversions = 0
     last_ts = prev_valid_timestamp
     if not valid.empty:
-        vals_ns = valid.astype("int64").to_numpy()
-        if prev_valid_timestamp is not None and vals_ns[0] < prev_valid_timestamp.value:
-            inversions += 1
+        valid_ns = valid.dt.as_unit("ns") if hasattr(valid.dt, "as_unit") else valid.astype("datetime64[ns, UTC]")
+        vals_ns = valid_ns.astype("int64").to_numpy()
+        if prev_valid_timestamp is not None:
+            prev_ns = (
+                int(prev_valid_timestamp.as_unit("ns").value)
+                if hasattr(prev_valid_timestamp, "as_unit")
+                else int(prev_valid_timestamp.value)
+            )
+            if vals_ns[0] < prev_ns:
+                inversions += 1
         if vals_ns.size > 1:
             inversions += int(np.sum(vals_ns[1:] < vals_ns[:-1]))
         last_ts = valid.iloc[-1]

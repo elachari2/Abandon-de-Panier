@@ -14,16 +14,37 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 
-def get_hmac_secret(env_var: str = "PSEUDONYMIZATION_HMAC_SECRET") -> bytes:
-    """Load HMAC secret from environment (.env), raising if missing or placeholder."""
+def get_hmac_secret(env_var: str | None = None) -> bytes:
+    """Load canonical HMAC secret from environment (.env), raising if missing or placeholder.
+
+    Unified in B11 to use `HMAC_SECRET_KEY` as the canonical key across Silver B5
+    and GDPR utilities, while remaining backward-compatible when `env_var` is
+    explicitly specified or when only `PSEUDONYMIZATION_HMAC_SECRET` is set.
+    """
     load_dotenv()
-    secret = os.getenv(env_var, "").strip()
+    insecure = {
+        "change-me",
+        "replace-with-random-64-hex-secret",
+        "CHANGE_ME_WITH_A_SECURE_SECRET",
+        "secret",
+    }
+    candidates = (env_var,) if env_var else ("HMAC_SECRET_KEY", "PSEUDONYMIZATION_HMAC_SECRET")
+    for var_name in candidates:
+        val = os.getenv(var_name, "").strip()
+        if val in insecure:
+            raise ValueError(f"Insecure placeholder value for '{var_name}'.")
+    secret = ""
+    used_var = candidates[0]
+    for var_name in candidates:
+        val = os.getenv(var_name, "").strip()
+        if val:
+            secret = val
+            used_var = var_name
+            break
     if not secret:
         raise ValueError(
-            f"Missing required secret '{env_var}'. Set it in your untracked .env file."
+            f"Missing required secret '{used_var}'. Set HMAC_SECRET_KEY in your untracked .env file."
         )
-    if secret in {"change-me", "replace-with-random-64-hex-secret", "secret"}:
-        raise ValueError(f"Insecure placeholder value for '{env_var}'.")
     return secret.encode("utf-8")
 
 
